@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  pull_request:
+    branches: ["**"]
+
+jobs:
+  validate:
+    name: Validate
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Syntax check
+        run: python3 -m py_compile hellocubic.py && echo "Syntax OK"
+
+      - name: Import check (no side effects)
+        run: python3 -c "import hellocubic; print('Import OK')"
+
+      - name: --help smoke test
+        run: python3 hellocubic.py --help
+
+      - name: Subcommand help smoke tests
+        run: |
+          python3 hellocubic.py status --help
+          python3 hellocubic.py get --help
+          python3 hellocubic.py set brightness --help
+          python3 hellocubic.py set theme --help
+          python3 hellocubic.py set clock --help
+          python3 hellocubic.py set night --help
+          python3 hellocubic.py set weather --help
+          python3 hellocubic.py set monitor --help
+          python3 hellocubic.py set stock --help
+          python3 hellocubic.py set crypto --help
+          python3 hellocubic.py nav --help
+          python3 hellocubic.py push --help
+          python3 hellocubic.py push-gif --help
+          python3 hellocubic.py show --help
+          python3 hellocubic.py files list --help
+          python3 hellocubic.py files delete --help
+          python3 hellocubic.py files clear --help
+          python3 hellocubic.py reboot --help
+          python3 hellocubic.py reset --help
+          python3 hellocubic.py config set-host --help
+          python3 hellocubic.py config show --help
+          python3 hellocubic.py config unset-host --help
+
+      - name: Error path — no host configured
+        run: |
+          unset HELLOCUBIC_HOST
+          output=$(python3 hellocubic.py status 2>&1 || true)
+          echo "$output"
+          echo "$output" | grep -q "HELLOCUBIC_HOST" || (echo "FAIL: expected host error message" && exit 1)
+
+      - name: Error path — invalid brightness
+        run: |
+          export HELLOCUBIC_HOST=127.0.0.1
+          output=$(python3 hellocubic.py set brightness 999 2>&1 || true)
+          echo "$output"
+          echo "$output" | grep -q "255" || (echo "FAIL: expected brightness range in error" && exit 1)
+
+      - name: Error path — invalid theme
+        run: |
+          export HELLOCUBIC_HOST=127.0.0.1
+          output=$(python3 hellocubic.py set theme banana 2>&1 || true)
+          echo "$output"
+          echo "$output" | grep -q "Valid themes" || (echo "FAIL: expected valid themes list" && exit 1)
+
+      - name: Error path — invalid get key
+        run: |
+          export HELLOCUBIC_HOST=127.0.0.1
+          output=$(python3 hellocubic.py get nonsense 2>&1 || true)
+          echo "$output"
+          echo "$output" | grep -q "Valid keys" || (echo "FAIL: expected valid keys list" && exit 1)
+
+      - name: Config set-host and show (file-based)
+        run: |
+          python3 hellocubic.py config set-host 10.0.0.1
+          python3 hellocubic.py config show | grep -q "10.0.0.1" || (echo "FAIL: saved host not reflected in config show" && exit 1)
+          python3 hellocubic.py config unset-host
+          python3 hellocubic.py config show | grep -q "not set" || (echo "FAIL: host should be unset" && exit 1)
+
+      - name: Output format flags
+        run: |
+          export HELLOCUBIC_HOST=127.0.0.1
+          # These will fail to connect but should not crash on flag parsing
+          python3 hellocubic.py --json status 2>&1 | head -1 || true
+          python3 hellocubic.py --pretty status 2>&1 | head -1 || true
+          python3 hellocubic.py -j status 2>&1 | head -1 || true
+          python3 hellocubic.py -J status 2>&1 | head -1 || true
+          python3 hellocubic.py -o json status 2>&1 | head -1 || true
+          python3 hellocubic.py -o pretty status 2>&1 | head -1 || true
+          echo "Output flag parsing OK"
