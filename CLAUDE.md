@@ -1,5 +1,33 @@
 # HelloCubic V2 — Reverse Engineering & Custom Display Project
 
+## Current Development Focus
+
+**Building a live image renderer** that pushes custom 240×240 JPEGs to the display on a loop.
+
+The approach:
+1. Render a 240×240 image in Python using **Pillow** (`pip install pillow` — works normally on macOS/Linux)
+2. Save to a fixed filename (e.g. `dashboard.jpg`) to avoid filling the device's ~9 MB flash
+3. Push via `hellocubic show dashboard.jpg` (or call the same 3 HTTP endpoints directly)
+4. Sleep N seconds, repeat
+
+The `show` command does: POST upload → GET `/set?img=...` → GET `/set?theme=2` (picture mode).
+
+**Key decision already made**: reuse the same filename each cycle rather than timestamped files — the device has only ~9.3 MB flash and would fill up quickly otherwise. Confirm whether the device serves cached images (may need a cache-busting header or just test it).
+
+**Pillow on macOS**: `pip install pillow` works without any complications. No venv strictly required but recommended for a clean project.
+
+**Mac Mini context**: development is moving from a Steam Deck (SteamOS, read-only filesystem) to a Mac Mini on the same local network. The Mac Mini will need `hellocubic config set-host <device-ip>` run once. AP isolation on the router was already disabled — the Mac Mini should reach the device without further router changes, assuming it's on the same WiFi/subnet.
+
+**What to build first**: a minimal renderer script (separate from `hellocubic.py`) that:
+- Accepts a data dict or pulls live data itself
+- Renders to 240×240 JPEG with Pillow
+- Calls the push logic
+- Loops with configurable interval
+
+Keep the renderer separate from the CLI — the CLI stays as the low-level control tool; the renderer is a higher-level script that uses it (or calls the HTTP API directly for tighter control).
+
+
+
 ## Device
 - **Model**: GeekMagic HelloCubic-V2
 - **Firmware**: V3.2.17EN
