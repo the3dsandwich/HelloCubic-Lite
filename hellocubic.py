@@ -5,6 +5,8 @@ Device: 240x240px crystal display, HTTP API on port 80, no auth.
 Repo/docs: /home/deck/Documents/projects/hellocubic/CLAUDE.md
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import os
