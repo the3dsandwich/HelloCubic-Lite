@@ -32,7 +32,9 @@ def push_image(host: str, image_path: str, previous_filename: str | None) -> str
     # values as hellocubic.py's `nav exit`/`nav enter` CLI actions (added in
     # Task 0), called here directly via api_set rather than through
     # cmd_nav/NAV_ACTIONS, not an ambiguous "call enter=-1 twice and hope it
-    # toggles" approach.
+    # toggles" approach. CONFIRMED working end-to-end (visually, on the
+    # physical device) during Task 8's implementation — this is not a
+    # fallback candidate, it's the verified primary sequence.
     hellocubic.api_set(host, {"enter": "1"})
     hellocubic.api_set(host, {"enter": "-1"})
 
