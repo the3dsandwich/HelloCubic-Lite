@@ -29,12 +29,20 @@ def load_config(env: dict[str, str]) -> Config:
     panels_raw = env.get("PANELS")
     panels = [p.strip() for p in panels_raw.split(",")] if panels_raw else list(DEFAULT_PANELS)
 
+    rotation_interval_raw = env.get("ROTATION_INTERVAL_SECONDS", "10")
+    try:
+        rotation_interval_seconds = int(rotation_interval_raw)
+    except ValueError:
+        raise ConfigError(
+            f"ROTATION_INTERVAL_SECONDS must be an integer, got {rotation_interval_raw!r}"
+        ) from None
+
     return Config(
         owm_api_key=env["OWM_API_KEY"],
         owm_city_id=env["OWM_CITY_ID"],
         ha_base_url=env["HA_BASE_URL"],
         ha_token=env["HA_TOKEN"],
         hellocubic_host=env["HELLOCUBIC_HOST"],
-        rotation_interval_seconds=int(env.get("ROTATION_INTERVAL_SECONDS", "10")),
+        rotation_interval_seconds=rotation_interval_seconds,
         panels=panels,
     )

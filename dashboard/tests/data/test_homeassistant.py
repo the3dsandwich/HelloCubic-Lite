@@ -50,6 +50,14 @@ def test_fetch_sensor_raises_on_unavailable_state(mock_urlopen):
 
 
 @patch("dashboard.renderer.data.homeassistant.urllib.request.urlopen")
+def test_fetch_sensor_raises_on_unknown_state(mock_urlopen):
+    mock_urlopen.return_value = _mock_response({"state": "unknown"})
+
+    with pytest.raises(HomeAssistantError, match="unknown"):
+        fetch_sensor(base_url="http://host.docker.internal:8123", token="tok", entity_id="sensor.x")
+
+
+@patch("dashboard.renderer.data.homeassistant.urllib.request.urlopen")
 def test_fetch_sensor_wraps_timeout_in_homeassistanterror(mock_urlopen):
     mock_urlopen.side_effect = urllib.error.URLError("timed out")
 

@@ -1,4 +1,4 @@
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 from dashboard.renderer.config import Config
 from dashboard.renderer.loop import run_loop, _render_panel

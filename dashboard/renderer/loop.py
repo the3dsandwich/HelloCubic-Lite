@@ -8,7 +8,7 @@ import hellocubic
 
 from .config import Config
 from .data.homeassistant import fetch_sensor
-from .data.openweather import CurrentWeather, Forecast, HourEntry, fetch_current, fetch_forecast
+from .data.openweather import Forecast, HourEntry, fetch_current, fetch_forecast
 from .panels.forecast_vs_actual import Comparison
 from .panels.forecast_vs_actual import render as render_forecast_vs_actual
 from .panels.weather_forecast import render as render_weather_forecast

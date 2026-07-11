@@ -46,11 +46,16 @@ def render(data: Comparison) -> Image.Image:
 
     temp_delta = data.inside_temp_c - data.outside_temp_c
     temp_color = theme.WARN if temp_delta >= 0 else theme.COOL
-    temp_sign = "+" if temp_delta >= 0 else ""
+    # Round before deciding the sign, not after: a small negative delta like
+    # -0.4 rounds to 0, and computing the sign from the pre-rounded value
+    # would render that as "-0°". Rounding first means the sign follows what
+    # is actually displayed.
+    temp_delta_rounded = round(temp_delta)
+    temp_sign = "+" if temp_delta_rounded > 0 else ""
 
     y = 100
     d.text((60, y), f"{data.outside_temp_c:.0f}°", font=f_val_big, fill=theme.FG, anchor="mm")
-    _badge(d, 120, y, f"{temp_sign}{temp_delta:.0f}°", temp_color, f_badge)
+    _badge(d, 120, y, f"{temp_sign}{temp_delta_rounded}°", temp_color, f_badge)
     d.text((185, y), f"{data.inside_temp_c:.0f}°", font=f_val_big, fill=temp_color, anchor="mm")
 
     d.line([16, 150, 224, 150], fill=theme.LINE, width=1)

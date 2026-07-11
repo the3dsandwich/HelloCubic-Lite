@@ -37,3 +37,9 @@ def test_load_config_missing_required_var_raises():
     del env["OWM_API_KEY"]
     with pytest.raises(ConfigError, match="OWM_API_KEY"):
         load_config(env)
+
+
+def test_load_config_non_numeric_rotation_interval_raises_config_error():
+    env = dict(REQUIRED_ENV, ROTATION_INTERVAL_SECONDS="abc")
+    with pytest.raises(ConfigError, match="ROTATION_INTERVAL_SECONDS"):
+        load_config(env)
