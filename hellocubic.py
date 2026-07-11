@@ -55,13 +55,27 @@ def resolve_host(cli_host: str | None) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _read_body(r) -> bytes:
+    """Read exactly Content-Length bytes when present.
+
+    The device's embedded webserver sometimes writes trailing garbage bytes
+    onto the socket after its declared Content-Length (observed: stray bytes
+    resembling a phantom duplicate HTTP header) before closing the
+    connection. r.read() with no size happily swallows that garbage too, so
+    cap the read at the advertised length instead — matching what curl does
+    by default.
+    """
+    length = r.headers.get("Content-Length")
+    return r.read(int(length)) if length is not None else r.read()
+
+
 def http_get(host: str, path: str) -> tuple[int, str]:
     url = f"http://{host}{path}"
     try:
         with urllib.request.urlopen(url, timeout=8) as r:
-            return r.status, r.read().decode()
+            return r.status, _read_body(r).decode()
     except urllib.error.HTTPError as e:
-        return e.code, e.read().decode()
+        return e.code, _read_body(e).decode()
     except Exception as e:
         print(f"ERROR: Request to {url} failed: {e}", file=sys.stderr)
         sys.exit(1)
@@ -84,9 +98,9 @@ def http_post_multipart(host: str, path: str, field: str, filename: str, data: b
     )
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
-            return r.status, r.read().decode()
+            return r.status, _read_body(r).decode()
     except urllib.error.HTTPError as e:
-        return e.code, e.read().decode()
+        return e.code, _read_body(e).decode()
     except Exception as e:
         print(f"ERROR: Upload to {url} failed: {e}", file=sys.stderr)
         sys.exit(1)
@@ -435,6 +449,7 @@ NAV_ACTIONS = {
     "left":  {"page": "-1"},
     "right": {"page": "1"},
     "enter": {"enter": "-1"},
+    "exit":  {"enter": "1"},
 }
 
 
@@ -904,14 +919,16 @@ Quick start:
             "Actions:\n"
             "  left    Navigate to the previous app\n"
             "  right   Navigate to the next app\n"
-            "  enter   Enter or exit the current app\n\n"
+            "  enter   Enter the current app\n"
+            "  exit    Exit the current app\n\n"
             "Examples:\n"
             "  hellocubic nav right\n"
             "  hellocubic nav left\n"
-            "  hellocubic nav enter"
+            "  hellocubic nav enter\n"
+            "  hellocubic nav exit"
         ),
     )
-    p.add_argument("action", choices=["left", "right", "enter"], metavar="ACTION")
+    p.add_argument("action", choices=["left", "right", "enter", "exit"], metavar="ACTION")
     p.set_defaults(func=cmd_nav)
 
     # --- push ---

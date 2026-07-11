@@ -1,0 +1,10 @@
+services:
+  dashboard:
+    build:
+      context: ..
+      dockerfile: dashboard/Containerfile
+    env_file:
+      - .env
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

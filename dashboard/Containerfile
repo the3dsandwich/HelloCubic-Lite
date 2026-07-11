@@ -1,0 +1,19 @@
+FROM python:3.12-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY dashboard/requirements.txt dashboard/requirements.txt
+RUN pip install --no-cache-dir -r dashboard/requirements.txt
+
+# hellocubic.py lives at the HelloCubic-Lite repo root, one level above
+# dashboard/ — the build context for this Containerfile is the repo root
+# (see compose.yaml's `context: ..`), so both paths below are relative to
+# that, and /app ends up mirroring the repo root's layout exactly.
+COPY hellocubic.py .
+COPY dashboard/ dashboard/
+
+CMD ["python3", "-m", "dashboard.main"]
