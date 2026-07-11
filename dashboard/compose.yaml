@@ -1,5 +1,10 @@
 services:
   dashboard:
+    # `image:` lets `docker compose pull` fetch the CD-published image from
+    # GHCR (built by .github/workflows/dashboard-cd.yml on every push to
+    # main); `build:` is still here so `docker compose build`/`up --build`
+    # works for local development without needing a registry round-trip.
+    image: ghcr.io/the3dsandwich/hellocubic-lite-dashboard:latest
     build:
       context: ..
       dockerfile: dashboard/Containerfile

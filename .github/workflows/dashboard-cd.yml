@@ -1,0 +1,43 @@
+name: Dashboard CD
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "dashboard/**"
+      - "hellocubic.py"
+      - ".github/workflows/dashboard-cd.yml"
+  # Lets us fire this manually from any branch to verify the GHCR push
+  # mechanism works before merging, since push-to-main can't otherwise be
+  # tested pre-merge.
+  workflow_dispatch:
+
+env:
+  IMAGE: ghcr.io/the3dsandwich/hellocubic-lite-dashboard
+
+jobs:
+  publish:
+    name: Build and publish image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: dashboard/Containerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ github.sha }}
