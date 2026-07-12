@@ -1,67 +1,73 @@
 from unittest.mock import patch, call
 
-from dashboard.renderer.push import push_image
+from dashboard.renderer.push import push_panels, device_filename
+
+
+def test_device_filename_is_deterministic_per_panel():
+    assert device_filename("weather_now") == "dashboard_panel_weather_now.jpg"
+    assert device_filename("forecast_vs_actual") == "dashboard_panel_forecast_vs_actual.jpg"
 
 
 @patch("dashboard.renderer.push.hellocubic.api_set")
 @patch("dashboard.renderer.push.hellocubic.http_get")
 @patch("dashboard.renderer.push.hellocubic.http_post_multipart")
-def test_push_image_deletes_previous_then_uploads_then_refreshes(mock_upload, mock_get, mock_set, tmp_path):
+def test_push_panels_deletes_then_uploads_each_panel_then_refreshes_once(
+    mock_upload, mock_get, mock_set, tmp_path
+):
     mock_upload.return_value = (200, "OK")
     mock_get.return_value = (200, "OK")
     mock_set.return_value = "OK"
 
-    img_path = tmp_path / "frame.jpg"
-    img_path.write_bytes(b"fake-jpeg-bytes")
+    a = tmp_path / "a.jpg"
+    a.write_bytes(b"fake-jpeg-a")
+    b = tmp_path / "b.jpg"
+    b.write_bytes(b"fake-jpeg-b")
 
-    # Filename has a space, deliberately, so this test actually exercises
-    # URL-quoting rather than passing trivially on an already-safe string.
-    result = push_image(host="10.1.0.108", image_path=str(img_path), previous_filename="old cube.jpg")
+    push_panels(host="10.1.0.108", panel_images={"weather_now": str(a), "weather_forecast": str(b)})
 
-    mock_get.assert_called_once_with("10.1.0.108", "/delete?file=/image/old%20cube.jpg")
-    mock_upload.assert_called_once()
-    upload_args = mock_upload.call_args[0]
-    assert upload_args[0] == "10.1.0.108"
-    assert upload_args[1] == "/doUpload?dir=/image"
-    # forces Picture mode first (device may have been on a different app),
-    # then the refresh sequence: explicit exit, then explicit re-enter —
-    # using the discrete `enter=1` (exit) / `enter=-1` (enter) actions added
-    # to hellocubic.py's `nav` command in Task 0, not an ambiguous toggle.
+    # deletes both panels' deterministic filenames, one call each
+    assert mock_get.call_args_list == [
+        call("10.1.0.108", "/delete?file=/image/dashboard_panel_weather_now.jpg"),
+        call("10.1.0.108", "/delete?file=/image/dashboard_panel_weather_forecast.jpg"),
+    ]
+
+    # uploads both panels under their deterministic filenames
+    assert mock_upload.call_count == 2
+    upload_filenames = [c.args[3] for c in mock_upload.call_args_list]
+    assert upload_filenames == ["dashboard_panel_weather_now.jpg", "dashboard_panel_weather_forecast.jpg"]
+    upload_contents = [c.args[4] for c in mock_upload.call_args_list]
+    assert upload_contents == [b"fake-jpeg-a", b"fake-jpeg-b"]
+
+    # theme=2 + exit + re-enter happens exactly ONCE for the whole batch,
+    # not once per panel — this is the entire point of the redesign: the
+    # device only needs to be disrupted once per data-refresh cycle, not
+    # once per panel within that cycle.
     assert mock_set.call_args_list == [
         call("10.1.0.108", {"theme": "2"}),
         call("10.1.0.108", {"enter": "1"}),
         call("10.1.0.108", {"enter": "-1"}),
     ]
-    assert result == "frame.jpg"
 
 
 @patch("dashboard.renderer.push.hellocubic.api_set")
 @patch("dashboard.renderer.push.hellocubic.http_get")
 @patch("dashboard.renderer.push.hellocubic.http_post_multipart")
-def test_push_image_skips_delete_when_no_previous_filename(mock_upload, mock_get, mock_set, tmp_path):
+def test_push_panels_never_touches_files_outside_its_own_deterministic_names(
+    mock_upload, mock_get, mock_set, tmp_path
+):
+    # This is the "don't need to detect foreign files" guarantee: push_panels
+    # never lists /image and never deletes-by-pattern — it only ever issues
+    # delete calls for the exact deterministic names of the panels it was
+    # asked to push, so a file it didn't create can never appear in its
+    # delete calls no matter what else exists on the device.
     mock_upload.return_value = (200, "OK")
+    mock_get.return_value = (200, "OK")
     mock_set.return_value = "OK"
 
-    img_path = tmp_path / "frame.jpg"
-    img_path.write_bytes(b"fake-jpeg-bytes")
+    a = tmp_path / "a.jpg"
+    a.write_bytes(b"fake-jpeg-a")
 
-    push_image(host="10.1.0.108", image_path=str(img_path), previous_filename=None)
+    push_panels(host="10.1.0.108", panel_images={"weather_now": str(a)})
 
-    mock_get.assert_not_called()
-
-
-@patch("dashboard.renderer.push.hellocubic.api_set")
-@patch("dashboard.renderer.push.hellocubic.http_get")
-@patch("dashboard.renderer.push.hellocubic.http_post_multipart")
-def test_push_image_forces_picture_mode_even_without_previous_filename(mock_upload, mock_get, mock_set, tmp_path):
-    mock_upload.return_value = (200, "OK")
-    mock_set.return_value = "OK"
-
-    img_path = tmp_path / "frame.jpg"
-    img_path.write_bytes(b"fake-jpeg-bytes")
-
-    push_image(host="10.1.0.108", image_path=str(img_path), previous_filename=None)
-
-    # theme=2 must fire regardless of whether a delete happened — the device
-    # could be on Weather/Clock/etc. even on the very first push.
-    assert call("10.1.0.108", {"theme": "2"}) in mock_set.call_args_list
+    deleted_paths = [c.args[1] for c in mock_get.call_args_list]
+    assert deleted_paths == ["/delete?file=/image/dashboard_panel_weather_now.jpg"]

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import itertools
 import sys
 import time
 
@@ -13,25 +12,41 @@ from .panels.forecast_vs_actual import Comparison
 from .panels.forecast_vs_actual import render as render_forecast_vs_actual
 from .panels.weather_forecast import render as render_weather_forecast
 from .panels.weather_now import render as render_weather_now
-from .push import push_image
+from .push import device_filename, push_panels
 
 INSIDE_TEMP_ENTITY = "sensor.switchbot_hub_2_temperature"
 INSIDE_HUMIDITY_ENTITY = "sensor.switchbot_hub_2_humidity"
 
-# Fixed path, overwritten every cycle — NOT a fresh tempfile per iteration.
-# Two reasons: (1) a NamedTemporaryFile(delete=False) per cycle leaks a file
-# forever, since nothing ever cleans them up; (2) push_image derives the
-# on-device filename from os.path.basename(image_path), so a fixed local
-# path also gives a stable, predictable on-device filename across cycles.
-FRAME_PATH = "/tmp/dashboard_frame.jpg"
+# Panels that need each underlying data source — drives _fetch_shared_data's
+# "only fetch what's actually configured" logic.
+_NEEDS_CURRENT = {"weather_now", "weather_forecast", "forecast_vs_actual"}
+_NEEDS_FORECAST = {"weather_forecast"}
+_NEEDS_SENSORS = {"forecast_vs_actual"}
 
 
-def _render_panel(name: str, config: Config):
+def _fetch_shared_data(config: Config) -> dict:
+    """Fetch each underlying data source at most once per cycle, regardless
+    of how many configured panels need it (e.g. all 3 panels need `current`,
+    but it's one OWM call, not three) — and skip fetching anything no
+    configured panel actually needs.
+    """
+    panels = set(config.panels)
+    data: dict = {}
+    if panels & _NEEDS_CURRENT:
+        data["current"] = fetch_current(config.owm_api_key, config.owm_city_id)
+    if panels & _NEEDS_FORECAST:
+        data["forecast"] = fetch_forecast(config.owm_api_key, config.owm_city_id)
+    if panels & _NEEDS_SENSORS:
+        data["inside_temp"] = fetch_sensor(config.ha_base_url, config.ha_token, INSIDE_TEMP_ENTITY)
+        data["inside_humidity"] = fetch_sensor(config.ha_base_url, config.ha_token, INSIDE_HUMIDITY_ENTITY)
+    return data
+
+
+def _render_panel(name: str, data: dict):
     if name == "weather_now":
-        return render_weather_now(fetch_current(config.owm_api_key, config.owm_city_id))
+        return render_weather_now(data["current"])
     if name == "weather_forecast":
-        current = fetch_current(config.owm_api_key, config.owm_city_id)
-        forecast = fetch_forecast(config.owm_api_key, config.owm_city_id)
+        current = data["current"]
         # fetch_forecast only ever returns real future hours (OWM's
         # /forecast endpoint is future-only) — it can never produce a "Now"
         # entry. Synthesize "Now" from the already-fetched current weather
@@ -39,22 +54,20 @@ def _render_panel(name: str, config: Config):
         # to match the pixel-validated mockup design (current + 3 future)
         # and keep the panel's fixed 4-hour layout.
         now_entry = HourEntry(label="Now", temp_c=current.temp_c, condition=current.condition)
-        combined_forecast = Forecast(hours=[now_entry, *forecast.hours[:3]])
+        combined_forecast = Forecast(hours=[now_entry, *data["forecast"].hours[:3]])
         return render_weather_forecast(current, combined_forecast)
     if name == "forecast_vs_actual":
-        current = fetch_current(config.owm_api_key, config.owm_city_id)
-        inside_temp = fetch_sensor(config.ha_base_url, config.ha_token, INSIDE_TEMP_ENTITY)
-        inside_humidity = fetch_sensor(config.ha_base_url, config.ha_token, INSIDE_HUMIDITY_ENTITY)
+        current = data["current"]
         return render_forecast_vs_actual(Comparison(
             outside_temp_c=current.temp_c,
             outside_humidity_pct=current.humidity_pct,
-            inside_temp_c=inside_temp,
-            inside_humidity_pct=int(inside_humidity),
+            inside_temp_c=data["inside_temp"],
+            inside_humidity_pct=int(data["inside_humidity"]),
         ))
     raise ValueError(f"Unknown panel: {name!r}")
 
 
-def run_loop(config: Config, *, sleep_fn=time.sleep, push_fn=push_image, iterations: int | None = None):
+def run_loop(config: Config, *, sleep_fn=time.sleep, push_fn=push_panels, iterations: int | None = None):
     # Force a clean device /image directory once at startup, regardless of
     # whatever files were already on the device from prior runs/sessions —
     # the real device is known to accumulate stale files otherwise. Wrapped
@@ -62,7 +75,7 @@ def run_loop(config: Config, *, sleep_fn=time.sleep, push_fn=push_image, iterati
     # the container starts (still booting, DHCP not yet assigned), and
     # hellocubic.api_set -> http_get calls sys.exit(1) on any network error
     # (raising SystemExit) — without this guard, that single early failure
-    # would kill the whole process before the per-iteration try/except below
+    # would kill the whole process before the per-cycle try/except below
     # ever gets a chance to protect anything.
     try:
         hellocubic.api_set(config.hellocubic_host, {"clear": "image"})
@@ -71,16 +84,45 @@ def run_loop(config: Config, *, sleep_fn=time.sleep, push_fn=push_image, iterati
     except BaseException as e:
         print(f"ERROR: startup clear=image failed, proceeding anyway: {e}", file=sys.stderr)
 
-    previous_filename = None
-    panel_cycle = itertools.cycle(config.panels)
+    # Configure native Picture-mode autoplay ONCE — steady-state rotation
+    # between panels is handled entirely by the device's own i_i timer from
+    # here on, with zero further API calls from us between data refreshes.
+    # i_i and autoplay are coupled server-side (confirmed via live device
+    # testing: setting one without the other can silently reset the other
+    # to 0) — always set together.
+    try:
+        hellocubic.api_set(
+            config.hellocubic_host,
+            {"i_i": str(config.rotation_interval_seconds), "autoplay": "1"},
+        )
+    except KeyboardInterrupt:
+        raise
+    except BaseException as e:
+        print(f"ERROR: startup i_i/autoplay config failed, proceeding anyway: {e}", file=sys.stderr)
+
+    # Our own loop wakes up once per FULL native rotation through all
+    # configured panels, not once per panel — the device's own autoplay
+    # (configured above) handles the sub-interval rotation on its own timer.
+    # Confirmed via live device testing: the device does not pick up ANY
+    # change to /image's contents (new files, overwritten files, deleted
+    # files) while already in an active Picture-mode view, whether that
+    # view is showing one static file or autoplaying across several — so a
+    # single batch push + single refresh per full cycle is both necessary
+    # and sufficient; refreshing more often than once per full rotation
+    # would only add disruption with no benefit.
+    full_cycle_seconds = config.rotation_interval_seconds * len(config.panels)
+
     count = 0
-    for panel_name in panel_cycle:
-        if iterations is not None and count >= iterations:
-            return
+    while iterations is None or count < iterations:
         try:
-            image = _render_panel(panel_name, config)
-            image.convert("RGB").save(FRAME_PATH, format="JPEG", quality=90)
-            previous_filename = push_fn(config.hellocubic_host, FRAME_PATH, previous_filename)
+            data = _fetch_shared_data(config)
+            panel_images = {}
+            for panel_name in config.panels:
+                image = _render_panel(panel_name, data)
+                path = f"/tmp/{device_filename(panel_name)}"
+                image.convert("RGB").save(path, format="JPEG", quality=90)
+                panel_images[panel_name] = path
+            push_fn(config.hellocubic_host, panel_images)
         except KeyboardInterrupt:
             # Must stay interruptible: fetch/push calls can legitimately
             # block for several seconds (hellocubic.py's own timeouts are up
@@ -95,6 +137,14 @@ def run_loop(config: Config, *, sleep_fn=time.sleep, push_fn=push_image, iterati
             # would NOT catch that, and would let the whole process die on
             # a single transient network blip. Log and move on instead.
             # (KeyboardInterrupt is excluded above so Ctrl-C still works.)
-            print(f"ERROR: panel {panel_name!r} failed, skipping this cycle: {e}", file=sys.stderr)
+            #
+            # Note: a single data-fetch failure now skips the WHOLE batch
+            # for this cycle (all panels), not just the one panel that
+            # needed that data source — a deliberate tradeoff for fetching
+            # shared data once instead of redundantly per panel. In
+            # practice this isn't a regression: previously, a fetch_current
+            # failure already failed nearly every panel anyway, since all 3
+            # depend on it independently.
+            print(f"ERROR: batch refresh failed, skipping this cycle: {e}", file=sys.stderr)
         count += 1
-        sleep_fn(config.rotation_interval_seconds)
+        sleep_fn(full_cycle_seconds)

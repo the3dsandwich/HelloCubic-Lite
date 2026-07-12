@@ -1,7 +1,7 @@
-from unittest.mock import patch
+from unittest.mock import patch, call
 
 from dashboard.renderer.config import Config
-from dashboard.renderer.loop import run_loop, _render_panel
+from dashboard.renderer.loop import run_loop, _render_panel, _fetch_shared_data
 
 CONFIG = Config(
     owm_api_key="key", owm_city_id="7280290", ha_base_url="http://host.docker.internal:8123",
@@ -10,150 +10,143 @@ CONFIG = Config(
 )
 
 
-@patch("dashboard.renderer.loop.hellocubic.api_set")
-@patch("dashboard.renderer.loop.fetch_sensor")
-@patch("dashboard.renderer.loop.fetch_forecast")
-@patch("dashboard.renderer.loop.fetch_current")
-def test_run_loop_cycles_through_configured_panels_in_order(mock_current, mock_forecast, mock_sensor, mock_api_set):
-    from dashboard.renderer.data.openweather import CurrentWeather, Forecast, HourEntry
-
-    mock_current.return_value = CurrentWeather(
+def _current_weather():
+    from dashboard.renderer.data.openweather import CurrentWeather
+    return CurrentWeather(
         city="Taipei", temp_c=24.0, feels_like_c=26.0, humidity_pct=68,
         rain_mm=1.2, wind_kph=8.0, condition="sun",
         condition_text="Clear", sunrise="06:12", sunset="18:47",
     )
-    mock_forecast.return_value = Forecast(hours=[
+
+
+def _forecast():
+    from dashboard.renderer.data.openweather import Forecast, HourEntry
+    return Forecast(hours=[
         HourEntry(label="3PM", temp_c=25.0, condition="sun"),
         HourEntry(label="6PM", temp_c=23.0, condition="cloud"),
         HourEntry(label="9PM", temp_c=21.0, condition="cloud"),
         HourEntry(label="12AM", temp_c=20.0, condition="cloud"),
     ])
-    mock_sensor.side_effect = [27.0, 54.0]  # temp, then humidity
-
-    sleep_calls = []
-    push_calls = []
-
-    def fake_sleep(seconds):
-        sleep_calls.append(seconds)
-
-    def fake_push(host, image_path, previous_filename):
-        push_calls.append((host, previous_filename))
-        return "frame.jpg"
-
-    run_loop(CONFIG, sleep_fn=fake_sleep, push_fn=fake_push, iterations=3)
-
-    assert len(push_calls) == 3
-    assert sleep_calls == [10, 10, 10]
-    # first push has no previous file; subsequent ones pass the prior return value
-    assert push_calls[0][1] is None
-    assert push_calls[1][1] == "frame.jpg"
-    # device state is cleared exactly once, before any panel push happens
-    mock_api_set.assert_called_once_with("10.1.0.108", {"clear": "image"})
 
 
 @patch("dashboard.renderer.loop.hellocubic.api_set")
 @patch("dashboard.renderer.loop.fetch_sensor")
 @patch("dashboard.renderer.loop.fetch_forecast")
 @patch("dashboard.renderer.loop.fetch_current")
-def test_run_loop_skips_unconfigured_panels(mock_current, mock_forecast, mock_sensor, mock_api_set):
-    from dashboard.renderer.data.openweather import CurrentWeather
+def test_run_loop_configures_device_once_at_startup_clear_then_i_i_autoplay(
+    mock_current, mock_forecast, mock_sensor, mock_api_set
+):
+    mock_current.return_value = _current_weather()
+    mock_forecast.return_value = _forecast()
+    mock_sensor.side_effect = [27.0, 54.0]
 
-    mock_current.return_value = CurrentWeather(
-        city="Taipei", temp_c=24.0, feels_like_c=26.0, humidity_pct=68,
-        rain_mm=1.2, wind_kph=8.0, condition="sun",
-        condition_text="Clear", sunrise="06:12", sunset="18:47",
-    )
-    only_weather_now = Config(**{**CONFIG.__dict__, "panels": ["weather_now"]})
+    run_loop(CONFIG, sleep_fn=lambda s: None, push_fn=lambda h, images: None, iterations=1)
+
+    # clear=image first, then i_i+autoplay set together (coupled server-side
+    # per live device testing — setting one without the other can reset it),
+    # each exactly once regardless of how many cycles run afterward
+    assert mock_api_set.call_args_list == [
+        call("10.1.0.108", {"clear": "image"}),
+        call("10.1.0.108", {"i_i": "10", "autoplay": "1"}),
+    ]
+
+
+@patch("dashboard.renderer.loop.hellocubic.api_set")
+@patch("dashboard.renderer.loop.fetch_sensor")
+@patch("dashboard.renderer.loop.fetch_forecast")
+@patch("dashboard.renderer.loop.fetch_current")
+def test_run_loop_pushes_all_configured_panels_as_one_batch_per_cycle(
+    mock_current, mock_forecast, mock_sensor, mock_api_set
+):
+    mock_current.return_value = _current_weather()
+    mock_forecast.return_value = _forecast()
+    mock_sensor.side_effect = [27.0, 54.0, 27.0, 54.0]  # 2 cycles worth
 
     push_calls = []
-    run_loop(only_weather_now, sleep_fn=lambda s: None,
-              push_fn=lambda h, p, prev: push_calls.append(1) or "f.jpg", iterations=2)
 
+    def fake_push(host, panel_images):
+        push_calls.append((host, sorted(panel_images.keys())))
+
+    run_loop(CONFIG, sleep_fn=lambda s: None, push_fn=fake_push, iterations=2)
+
+    # push_fn called ONCE PER CYCLE (not once per panel) — 2 iterations, 2 calls
     assert len(push_calls) == 2
-    mock_forecast.assert_not_called()
-    mock_sensor.assert_not_called()
+    for host, panel_names in push_calls:
+        assert host == "10.1.0.108"
+        # every configured panel present in every batch
+        assert panel_names == ["forecast_vs_actual", "weather_forecast", "weather_now"]
+
+
+@patch("dashboard.renderer.loop.hellocubic.api_set")
+@patch("dashboard.renderer.loop.fetch_sensor")
+@patch("dashboard.renderer.loop.fetch_forecast")
+@patch("dashboard.renderer.loop.fetch_current")
+def test_run_loop_sleeps_one_full_native_rotation_between_batches(
+    mock_current, mock_forecast, mock_sensor, mock_api_set
+):
+    mock_current.return_value = _current_weather()
+    mock_forecast.return_value = _forecast()
+    mock_sensor.side_effect = [27.0, 54.0, 27.0, 54.0]
+
+    sleep_calls = []
+
+    run_loop(CONFIG, sleep_fn=lambda s: sleep_calls.append(s), push_fn=lambda h, images: None, iterations=2)
+
+    # our own loop only wakes up once per FULL native rotation through all 3
+    # panels (rotation_interval_seconds * len(panels)), not once per panel —
+    # native autoplay (configured once at startup) handles the sub-interval
+    # rotation entirely on the device's own timer with zero calls from us
+    assert sleep_calls == [30, 30]
 
 
 @patch("dashboard.renderer.loop.hellocubic.api_set")
 @patch("dashboard.renderer.loop.fetch_current")
-def test_run_loop_clears_device_image_dir_once_before_first_push(mock_current, mock_api_set):
-    from dashboard.renderer.data.openweather import CurrentWeather
-
-    mock_current.return_value = CurrentWeather(
-        city="Taipei", temp_c=24.0, feels_like_c=26.0, humidity_pct=68,
-        rain_mm=1.2, wind_kph=8.0, condition="sun",
-        condition_text="Clear", sunrise="06:12", sunset="18:47",
-    )
+def test_run_loop_skips_unconfigured_panels(mock_current, mock_api_set):
+    mock_current.return_value = _current_weather()
     only_weather_now = Config(**{**CONFIG.__dict__, "panels": ["weather_now"]})
 
-    call_order = []
+    push_calls = []
+    run_loop(only_weather_now, sleep_fn=lambda s: None,
+              push_fn=lambda h, images: push_calls.append(images), iterations=2)
 
-    def fake_push(host, image_path, previous_filename):
-        call_order.append("push")
-        return "f.jpg"
-
-    run_loop(only_weather_now, sleep_fn=lambda s: None, push_fn=fake_push, iterations=3)
-
-    # clear=image fires exactly once, not once per iteration, and before
-    # any push happened
-    mock_api_set.assert_called_once_with("10.1.0.108", {"clear": "image"})
-    assert call_order == ["push", "push", "push"]
+    assert len(push_calls) == 2
+    assert list(push_calls[0].keys()) == ["weather_now"]
 
 
 @patch("dashboard.renderer.loop.hellocubic.api_set")
 @patch("dashboard.renderer.loop.fetch_current")
 def test_run_loop_continues_after_push_fn_raises(mock_current, mock_api_set, capsys):
-    from dashboard.renderer.data.openweather import CurrentWeather
-
-    mock_current.return_value = CurrentWeather(
-        city="Taipei", temp_c=24.0, feels_like_c=26.0, humidity_pct=68,
-        rain_mm=1.2, wind_kph=8.0, condition="sun",
-        condition_text="Clear", sunrise="06:12", sunset="18:47",
-    )
+    mock_current.return_value = _current_weather()
     only_weather_now = Config(**{**CONFIG.__dict__, "panels": ["weather_now"]})
 
     call_count = 0
 
-    def failing_push(host, image_path, previous_filename):
+    def failing_push(host, panel_images):
         nonlocal call_count
         call_count += 1
         # Mirrors the real failure mode: hellocubic.py's http_get/
         # http_post_multipart call sys.exit(1) on network errors, which
         # raises SystemExit — NOT caught by a plain `except Exception`.
-        # run_loop must catch BaseException specifically to survive this.
         raise SystemExit(1)
 
     run_loop(only_weather_now, sleep_fn=lambda s: None, push_fn=failing_push, iterations=2)
 
-    # both iterations ran to completion despite every push failing — the
-    # loop logged and continued instead of letting the exception propagate
-    # and kill the process
     assert call_count == 2
     captured = capsys.readouterr()
     assert "ERROR" in captured.err
-    assert "weather_now" in captured.err
 
 
 @patch("dashboard.renderer.loop.hellocubic.api_set")
 @patch("dashboard.renderer.loop.fetch_current")
 def test_run_loop_reraises_keyboard_interrupt_instead_of_swallowing_it(mock_current, mock_api_set):
-    from dashboard.renderer.data.openweather import CurrentWeather
     import pytest
 
-    mock_current.return_value = CurrentWeather(
-        city="Taipei", temp_c=24.0, feels_like_c=26.0, humidity_pct=68,
-        rain_mm=1.2, wind_kph=8.0, condition="sun",
-        condition_text="Clear", sunrise="06:12", sunset="18:47",
-    )
+    mock_current.return_value = _current_weather()
     only_weather_now = Config(**{**CONFIG.__dict__, "panels": ["weather_now"]})
 
-    def interrupting_push(host, image_path, previous_filename):
+    def interrupting_push(host, panel_images):
         raise KeyboardInterrupt()
 
-    # Ctrl-C during a push must actually stop the process — it must NOT be
-    # caught, logged, and treated like every other exception (which would
-    # make the loop uninterruptible for however long a slow network call
-    # happens to block).
     with pytest.raises(KeyboardInterrupt):
         run_loop(only_weather_now, sleep_fn=lambda s: None, push_fn=interrupting_push, iterations=2)
 
@@ -161,55 +154,84 @@ def test_run_loop_reraises_keyboard_interrupt_instead_of_swallowing_it(mock_curr
 @patch("dashboard.renderer.loop.hellocubic.api_set")
 @patch("dashboard.renderer.loop.fetch_current")
 def test_run_loop_survives_startup_clear_failure(mock_current, mock_api_set, capsys):
-    from dashboard.renderer.data.openweather import CurrentWeather
-
-    mock_current.return_value = CurrentWeather(
-        city="Taipei", temp_c=24.0, feels_like_c=26.0, humidity_pct=68,
-        rain_mm=1.2, wind_kph=8.0, condition="sun",
-        condition_text="Clear", sunrise="06:12", sunset="18:47",
-    )
+    mock_current.return_value = _current_weather()
     only_weather_now = Config(**{**CONFIG.__dict__, "panels": ["weather_now"]})
 
-    # Mirrors a device that's briefly unreachable at container startup:
-    # hellocubic.api_set -> http_get calls sys.exit(1) on a network error,
-    # raising SystemExit.
     mock_api_set.side_effect = SystemExit(1)
 
     push_calls = []
     run_loop(only_weather_now, sleep_fn=lambda s: None,
-              push_fn=lambda h, p, prev: push_calls.append(1) or "f.jpg", iterations=2)
+              push_fn=lambda h, images: push_calls.append(1), iterations=2)
 
-    # the startup clear=image failure was logged, not fatal — panels still
-    # got pushed afterward
     assert len(push_calls) == 2
     captured = capsys.readouterr()
     assert "ERROR" in captured.err
     assert "startup clear=image" in captured.err
 
 
-@patch("dashboard.renderer.loop.render_weather_forecast")
+@patch("dashboard.renderer.loop.hellocubic.api_set")
+@patch("dashboard.renderer.loop.fetch_current")
+def test_run_loop_survives_startup_i_i_autoplay_failure(mock_current, mock_api_set, capsys):
+    mock_current.return_value = _current_weather()
+    only_weather_now = Config(**{**CONFIG.__dict__, "panels": ["weather_now"]})
+
+    # First call (clear=image) succeeds, second call (i_i/autoplay) fails —
+    # both startup calls are independently failure-tolerant, matching the
+    # existing pattern for clear=image.
+    mock_api_set.side_effect = [None, SystemExit(1)]
+
+    push_calls = []
+    run_loop(only_weather_now, sleep_fn=lambda s: None,
+              push_fn=lambda h, images: push_calls.append(1), iterations=2)
+
+    assert len(push_calls) == 2
+    captured = capsys.readouterr()
+    assert "ERROR" in captured.err
+    assert "i_i/autoplay" in captured.err
+
+
+@patch("dashboard.renderer.loop.fetch_sensor")
 @patch("dashboard.renderer.loop.fetch_forecast")
 @patch("dashboard.renderer.loop.fetch_current")
-def test_render_panel_weather_forecast_synthesizes_now_from_current(mock_current, mock_forecast, mock_render):
-    from dashboard.renderer.data.openweather import CurrentWeather, Forecast, HourEntry
+def test_fetch_shared_data_only_fetches_what_configured_panels_need(mock_current, mock_forecast, mock_sensor):
+    mock_current.return_value = _current_weather()
 
-    current = CurrentWeather(
-        city="Taipei", temp_c=24.0, feels_like_c=26.0, humidity_pct=68,
-        rain_mm=1.2, wind_kph=8.0, condition="sun",
-        condition_text="Clear", sunrise="06:12", sunset="18:47",
-    )
-    mock_current.return_value = current
-    # fetch_forecast is future-only in production and can never return a
-    # "Now" label — these labels are all real future hours, deliberately.
-    mock_forecast.return_value = Forecast(hours=[
-        HourEntry(label="3PM", temp_c=25.0, condition="sun"),
-        HourEntry(label="6PM", temp_c=23.0, condition="cloud"),
-        HourEntry(label="9PM", temp_c=21.0, condition="cloud"),
-        HourEntry(label="12AM", temp_c=20.0, condition="cloud"),
-    ])
+    only_weather_now = Config(**{**CONFIG.__dict__, "panels": ["weather_now"]})
+    _fetch_shared_data(only_weather_now)
+
+    mock_current.assert_called_once()
+    mock_forecast.assert_not_called()
+    mock_sensor.assert_not_called()
+
+
+@patch("dashboard.renderer.loop.fetch_sensor")
+@patch("dashboard.renderer.loop.fetch_forecast")
+@patch("dashboard.renderer.loop.fetch_current")
+def test_fetch_shared_data_fetches_current_only_once_even_for_multiple_panels_needing_it(
+    mock_current, mock_forecast, mock_sensor
+):
+    mock_current.return_value = _current_weather()
+    mock_forecast.return_value = _forecast()
+    mock_sensor.side_effect = [27.0, 54.0]
+
+    # all 3 configured panels need `current` (weather_now directly,
+    # weather_forecast for its header, forecast_vs_actual for outside
+    # temp/humidity) — must be fetched exactly once, not 3 times
+    _fetch_shared_data(CONFIG)
+
+    mock_current.assert_called_once()
+
+
+@patch("dashboard.renderer.loop.render_weather_forecast")
+def test_render_panel_weather_forecast_synthesizes_now_from_current(mock_render):
+    from dashboard.renderer.data.openweather import HourEntry
+
+    current = _current_weather()
+    forecast = _forecast()
     mock_render.return_value = "fake-image"
 
-    _render_panel("weather_forecast", CONFIG)
+    data = {"current": current, "forecast": forecast}
+    _render_panel("weather_forecast", data)
 
     passed_current, passed_forecast = mock_render.call_args[0]
     assert passed_current is current
@@ -217,7 +239,4 @@ def test_render_panel_weather_forecast_synthesizes_now_from_current(mock_current
     assert passed_forecast.hours[0].label == "Now"
     assert passed_forecast.hours[0].temp_c == current.temp_c
     assert passed_forecast.hours[0].condition == current.condition
-    # remaining 3 hours are the first 3 real entries from fetch_forecast,
-    # not all 4 — the 4th real entry is dropped to make room for the
-    # synthesized "Now" while keeping the panel's fixed 4-hour layout
     assert [h.label for h in passed_forecast.hours[1:]] == ["3PM", "6PM", "9PM"]
