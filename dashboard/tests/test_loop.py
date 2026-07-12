@@ -6,6 +6,7 @@ from dashboard.renderer.loop import run_loop, _render_panel, _fetch_shared_data
 CONFIG = Config(
     owm_api_key="key", owm_city_id="7280290", ha_base_url="http://host.docker.internal:8123",
     ha_token="tok", hellocubic_host="10.1.0.108", rotation_interval_seconds=10,
+    data_refresh_interval_seconds=120,
     panels=["weather_now", "weather_forecast", "forecast_vs_actual"],
 )
 
@@ -81,7 +82,7 @@ def test_run_loop_pushes_all_configured_panels_as_one_batch_per_cycle(
 @patch("dashboard.renderer.loop.fetch_sensor")
 @patch("dashboard.renderer.loop.fetch_forecast")
 @patch("dashboard.renderer.loop.fetch_current")
-def test_run_loop_sleeps_one_full_native_rotation_between_batches(
+def test_run_loop_sleeps_data_refresh_interval_between_batches_not_rotation_interval(
     mock_current, mock_forecast, mock_sensor, mock_api_set
 ):
     mock_current.return_value = _current_weather()
@@ -92,11 +93,15 @@ def test_run_loop_sleeps_one_full_native_rotation_between_batches(
 
     run_loop(CONFIG, sleep_fn=lambda s: sleep_calls.append(s), push_fn=lambda h, images: None, iterations=2)
 
-    # our own loop only wakes up once per FULL native rotation through all 3
-    # panels (rotation_interval_seconds * len(panels)), not once per panel —
-    # native autoplay (configured once at startup) handles the sub-interval
-    # rotation entirely on the device's own timer with zero calls from us
-    assert sleep_calls == [30, 30]
+    # our own loop wakes up once per data_refresh_interval_seconds (120 in
+    # CONFIG), deliberately NOT tied to rotation_interval_seconds * len(panels)
+    # (which would be 30) -- conflating the two meant re-fetching OWM/HA and
+    # disrupting the device every single native rotation even though weather/
+    # sensor data doesn't change that fast, confirmed as a real, visibly
+    # disruptive problem via live device testing. Native autoplay (configured
+    # once at startup) handles all sub-interval rotation on the device's own
+    # timer with zero calls from us in between.
+    assert sleep_calls == [120, 120]
 
 
 @patch("dashboard.renderer.loop.hellocubic.api_set")

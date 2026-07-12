@@ -100,17 +100,18 @@ def run_loop(config: Config, *, sleep_fn=time.sleep, push_fn=push_panels, iterat
     except BaseException as e:
         print(f"ERROR: startup i_i/autoplay config failed, proceeding anyway: {e}", file=sys.stderr)
 
-    # Our own loop wakes up once per FULL native rotation through all
-    # configured panels, not once per panel — the device's own autoplay
-    # (configured above) handles the sub-interval rotation on its own timer.
-    # Confirmed via live device testing: the device does not pick up ANY
-    # change to /image's contents (new files, overwritten files, deleted
-    # files) while already in an active Picture-mode view, whether that
-    # view is showing one static file or autoplaying across several — so a
-    # single batch push + single refresh per full cycle is both necessary
-    # and sufficient; refreshing more often than once per full rotation
-    # would only add disruption with no benefit.
-    full_cycle_seconds = config.rotation_interval_seconds * len(config.panels)
+    # Our own loop wakes up once per config.data_refresh_interval_seconds —
+    # deliberately NOT tied to rotation_interval_seconds * len(panels). The
+    # device's own autoplay (configured above) handles panel-to-panel
+    # rotation continuously on its own timer with zero calls from us;
+    # separately, we only need to touch the device again when the
+    # underlying DATA is stale enough to be worth a fresh render. Tying
+    # these together (an earlier version of this loop did) meant
+    # re-fetching OWM/HA and disrupting the device every single native
+    # rotation (e.g. every 30s for 3 panels @ 10s each) even though
+    # weather/sensor data doesn't change that fast — confirmed as a real,
+    # visibly disruptive problem via live device testing, plus needless
+    # OWM API calls every 30s for data that hadn't changed.
 
     count = 0
     while iterations is None or count < iterations:
@@ -147,4 +148,4 @@ def run_loop(config: Config, *, sleep_fn=time.sleep, push_fn=push_panels, iterat
             # depend on it independently.
             print(f"ERROR: batch refresh failed, skipping this cycle: {e}", file=sys.stderr)
         count += 1
-        sleep_fn(full_cycle_seconds)
+        sleep_fn(config.data_refresh_interval_seconds)
