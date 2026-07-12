@@ -28,11 +28,10 @@ def test_device_filename_raises_for_a_panel_name_that_would_exceed_the_limit():
 @patch("dashboard.renderer.push.hellocubic.api_set")
 @patch("dashboard.renderer.push.hellocubic.http_get")
 @patch("dashboard.renderer.push.hellocubic.http_post_multipart")
-def test_push_panels_deletes_then_uploads_each_panel_then_refreshes_once(
+def test_push_panels_uploads_each_panel_then_refreshes_once(
     mock_upload, mock_get, mock_set, tmp_path
 ):
     mock_upload.return_value = (200, "OK")
-    mock_get.return_value = (200, "OK")
     mock_set.return_value = "OK"
 
     a = tmp_path / "a.jpg"
@@ -42,11 +41,13 @@ def test_push_panels_deletes_then_uploads_each_panel_then_refreshes_once(
 
     push_panels(host="10.1.0.108", panel_images={"weather_now": str(a), "weather_forecast": str(b)})
 
-    # deletes both panels' deterministic filenames, one call each
-    assert mock_get.call_args_list == [
-        call("10.1.0.108", "/delete?file=/image/dp_weather_now.jpg"),
-        call("10.1.0.108", "/delete?file=/image/dp_weather_forecast.jpg"),
-    ]
+    # No delete call at all -- panel filenames are fixed/deterministic, so
+    # each upload simply overwrites the previous cycle's file in place
+    # (confirmed via live device testing: re-uploading the same filename
+    # does not create a duplicate). Startup clear=image (in loop.py) is
+    # what handles cleaning up any stale state; steady-state cycles never
+    # need to delete anything.
+    mock_get.assert_not_called()
 
     # uploads both panels under their deterministic filenames
     assert mock_upload.call_count == 2
@@ -55,36 +56,17 @@ def test_push_panels_deletes_then_uploads_each_panel_then_refreshes_once(
     upload_contents = [c.args[4] for c in mock_upload.call_args_list]
     assert upload_contents == [b"fake-jpeg-a", b"fake-jpeg-b"]
 
-    # theme=2 + exit + re-enter happens exactly ONCE for the whole batch,
-    # not once per panel — this is the entire point of the redesign: the
-    # device only needs to be disrupted once per data-refresh cycle, not
-    # once per panel within that cycle.
+    # theme=2 + enter=-1 happens exactly ONCE for the whole batch, not once
+    # per panel. No enter=1 (exit) call at all: isolated live A/B/C testing
+    # against the real device confirmed enter=1 is specifically what causes
+    # the visible flash/selection-screen disruption -- enter=-1 alone (with
+    # or without a preceding theme=2) silently reloads the current view
+    # in place with no visible transition at all. theme=2 is kept (not
+    # dropped for speed) since it's confirmed NOT to reintroduce the flash
+    # on its own, and it defensively guarantees Picture mode even if
+    # something external switched the device to a different app between
+    # refreshes.
     assert mock_set.call_args_list == [
         call("10.1.0.108", {"theme": "2"}),
-        call("10.1.0.108", {"enter": "1"}),
         call("10.1.0.108", {"enter": "-1"}),
     ]
-
-
-@patch("dashboard.renderer.push.hellocubic.api_set")
-@patch("dashboard.renderer.push.hellocubic.http_get")
-@patch("dashboard.renderer.push.hellocubic.http_post_multipart")
-def test_push_panels_never_touches_files_outside_its_own_deterministic_names(
-    mock_upload, mock_get, mock_set, tmp_path
-):
-    # This is the "don't need to detect foreign files" guarantee: push_panels
-    # never lists /image and never deletes-by-pattern — it only ever issues
-    # delete calls for the exact deterministic names of the panels it was
-    # asked to push, so a file it didn't create can never appear in its
-    # delete calls no matter what else exists on the device.
-    mock_upload.return_value = (200, "OK")
-    mock_get.return_value = (200, "OK")
-    mock_set.return_value = "OK"
-
-    a = tmp_path / "a.jpg"
-    a.write_bytes(b"fake-jpeg-a")
-
-    push_panels(host="10.1.0.108", panel_images={"weather_now": str(a)})
-
-    deleted_paths = [c.args[1] for c in mock_get.call_args_list]
-    assert deleted_paths == ["/delete?file=/image/dp_weather_now.jpg"]

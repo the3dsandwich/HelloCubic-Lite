@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import urllib.parse
-
 import hellocubic
 
 
@@ -9,11 +7,13 @@ def device_filename(panel_name: str) -> str:
     """Deterministic on-device filename for a given panel.
 
     Fixed per panel name (not per-cycle-unique) so push_panels never needs
-    to enumerate /image or track what it uploaded last time — it always
-    knows exactly which filenames are "its own" from config.panels alone,
-    and never issues a delete call for anything else. Any file a human
-    manually drops into /image is simply never referenced by these calls,
-    regardless of what else exists on the device.
+    to enumerate /image, delete anything, or track what it uploaded last
+    time — it always knows exactly which filenames are "its own" from
+    config.panels alone, and every cycle simply overwrites the same file in
+    place (confirmed via live device testing: re-uploading an existing
+    filename overwrites it cleanly, no duplicate, no delete required). Any
+    file a human manually drops into /image is simply never referenced by
+    these calls, regardless of what else exists on the device.
 
     Kept short deliberately: the device silently truncates any uploaded
     filename longer than 30 characters down to a fixed 20 characters,
@@ -34,31 +34,41 @@ def device_filename(panel_name: str) -> str:
             f"panel name {panel_name!r} produces a device filename "
             f"{len(filename)} chars long ({filename!r}) -- the device "
             f"silently truncates anything over 30 chars, which would break "
-            f"push_panels' delete-by-exact-name guarantee. Shorten the "
-            f"panel name or this prefix scheme."
+            f"push_panels' overwrite-in-place assumption (the truncated "
+            f"name wouldn't match what this function expects to overwrite "
+            f"next cycle). Shorten the panel name or this prefix scheme."
         )
     return filename
 
 
 def push_panels(host: str, panel_images: dict[str, str]) -> None:
-    """Delete this dashboard's current on-device files, upload the fresh
-    batch, then force exactly ONE Picture-mode refresh for the whole batch.
+    """Upload the given panel images (overwriting each panel's fixed
+    filename in place), then force exactly ONE silent Picture-mode refresh
+    for the whole batch.
 
     panel_images maps panel name -> local file path to upload for that panel.
 
-    The device does not pick up ANY change to /image's contents while
-    already in an active Picture-mode view — confirmed for both content
-    changes under an existing filename (Task 8) and brand new files added
-    to an already-rotating set (live device testing after Task 8/9 shipped).
-    So a single exit+enter per batch is both necessary and sufficient: no
-    per-panel refresh call is needed, and none would help even if made,
-    since the device only re-reads /image on that transition, not on any
-    individual file write.
-    """
-    for panel_name in panel_images:
-        filename = device_filename(panel_name)
-        hellocubic.http_get(host, f"/delete?file=/image/{urllib.parse.quote(filename)}")
+    No delete step: panel filenames are fixed per panel name, so each
+    upload simply overwrites the previous cycle's file in place (confirmed
+    via live device testing -- no duplicate entry results).
 
+    The device does not pick up ANY change to /image's contents while
+    already in an active Picture-mode view — confirmed for content changes
+    under an existing filename, brand new files added to an already-rotating
+    set, and this overwrite-in-place case too (live device testing
+    throughout). So SOME refresh trigger is required every cycle. But which
+    one matters a lot: isolated live A/B/C testing against the real device
+    (three otherwise-identical pushes, only the trailing api_set calls
+    varied) found that `enter=1` (exit) specifically is what causes a
+    visible flash through an intermediate selection screen -- `enter=-1`
+    alone, or `theme=2` followed by `enter=-1`, both reload the current view
+    completely silently, with no visible transition at all. So this
+    function calls `theme=2` (defensively guarantees Picture mode even if
+    something external switched the device to a different app between
+    refreshes -- confirmed not to reintroduce any flash on its own) then
+    `enter=-1` (confirmed to silently reload in place) -- and deliberately
+    never calls `enter=1`.
+    """
     for panel_name, image_path in panel_images.items():
         filename = device_filename(panel_name)
         with open(image_path, "rb") as f:
@@ -67,19 +77,5 @@ def push_panels(host: str, panel_images: dict[str, str]) -> None:
             host, "/doUpload?dir=/image", "update", filename, data, "image/jpeg",
         )
 
-    # Force Picture mode unconditionally — the device may be on a different
-    # app entirely when this runs, and the exit/enter sequence below would
-    # otherwise exit/re-enter whatever app happens to be active rather than
-    # guaranteeing Picture mode. Idempotent/safe to call even when already
-    # in Picture mode.
     hellocubic.api_set(host, {"theme": "2"})
-
-    # Explicit exit (enter=1) then explicit re-enter (enter=-1) — confirmed
-    # working end-to-end (visually, on the physical device) as the trigger
-    # that makes the device notice /image's contents changed. Fired exactly
-    # once per batch here, not once per panel — that's the entire point of
-    # this module: minimize how often the device gets disrupted, while
-    # native i_i/autoplay (configured once at startup by the caller) handles
-    # steady-state rotation between panels with zero further API calls.
-    hellocubic.api_set(host, {"enter": "1"})
     hellocubic.api_set(host, {"enter": "-1"})
