@@ -14,8 +14,30 @@ def device_filename(panel_name: str) -> str:
     and never issues a delete call for anything else. Any file a human
     manually drops into /image is simply never referenced by these calls,
     regardless of what else exists on the device.
+
+    Kept short deliberately: the device silently truncates any uploaded
+    filename longer than 30 characters down to a fixed 20 characters,
+    dropping characters from the START of the string (not the end) --
+    confirmed via direct testing (a 30-char name uploads intact, 31+
+    truncates). An earlier "dashboard_panel_<name>.jpg" scheme silently
+    broke on every panel name in this project (32-39 chars) -- what got
+    uploaded didn't match what device_filename() computed, so this
+    function's own "no delete-by-pattern needed" guarantee silently failed:
+    delete calls for the *intended* filename found nothing, since the file
+    that actually existed was under whatever mangled name the device chose.
+    "dp_<name>.jpg" stays under the limit for every panel this project
+    currently defines, with room to spare.
     """
-    return f"dashboard_panel_{panel_name}.jpg"
+    filename = f"dp_{panel_name}.jpg"
+    if len(filename) > 30:
+        raise ValueError(
+            f"panel name {panel_name!r} produces a device filename "
+            f"{len(filename)} chars long ({filename!r}) -- the device "
+            f"silently truncates anything over 30 chars, which would break "
+            f"push_panels' delete-by-exact-name guarantee. Shorten the "
+            f"panel name or this prefix scheme."
+        )
+    return filename
 
 
 def push_panels(host: str, panel_images: dict[str, str]) -> None:
