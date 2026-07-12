@@ -18,6 +18,7 @@ class Config:
     ha_token: str
     hellocubic_host: str
     rotation_interval_seconds: int
+    data_refresh_interval_seconds: int
     panels: list[str]
 
 
@@ -37,6 +38,19 @@ def load_config(env: dict[str, str]) -> Config:
             f"ROTATION_INTERVAL_SECONDS must be an integer, got {rotation_interval_raw!r}"
         ) from None
 
+    # Deliberately separate from rotation_interval_seconds -- see the field
+    # docstring context in tests/test_config.py for why. Default 300s (5min)
+    # is plenty responsive for weather/indoor-sensor data without hammering
+    # OWM's API or disrupting the device far more often than the underlying
+    # data actually changes.
+    data_refresh_interval_raw = env.get("DATA_REFRESH_INTERVAL_SECONDS", "300")
+    try:
+        data_refresh_interval_seconds = int(data_refresh_interval_raw)
+    except ValueError:
+        raise ConfigError(
+            f"DATA_REFRESH_INTERVAL_SECONDS must be an integer, got {data_refresh_interval_raw!r}"
+        ) from None
+
     return Config(
         owm_api_key=env["OWM_API_KEY"],
         owm_city_id=env["OWM_CITY_ID"],
@@ -44,5 +58,6 @@ def load_config(env: dict[str, str]) -> Config:
         ha_token=env["HA_TOKEN"],
         hellocubic_host=env["HELLOCUBIC_HOST"],
         rotation_interval_seconds=rotation_interval_seconds,
+        data_refresh_interval_seconds=data_refresh_interval_seconds,
         panels=panels,
     )
