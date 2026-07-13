@@ -11,6 +11,7 @@ LINE = (40, 44, 56)
 WARM = (255, 176, 70)
 COOL = (110, 200, 255)
 WARN = (255, 140, 110)
+GOOD = (120, 210, 140)
 
 # macOS (dev machine) fonts first, then the DejaVu fonts installed in the
 # container image (see Containerfile) as a fallback. Both are checked at

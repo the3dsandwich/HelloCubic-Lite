@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 
-from .theme import COOL, WARM
+from .theme import BG, COOL, WARM
 
 
 def draw_sun(d, cx, cy, r, color=WARM, rays=8):
@@ -27,3 +27,21 @@ def draw_house(d, cx, cy, s, color=COOL):
     d.rectangle([cx - s * 0.7, cy, cx + s * 0.7, cy + s * 0.9], fill=color)
     from .theme import BG
     d.rectangle([cx - s * 0.18, cy + s * 0.3, cx + s * 0.18, cy + s * 0.9], fill=BG)
+
+
+def draw_check_badge(d, cx, cy, r, color):
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=color)
+    d.line([cx - r * 0.45, cy + r * 0.05, cx - r * 0.1, cy + r * 0.4], fill=BG, width=3)
+    d.line([cx - r * 0.1, cy + r * 0.4, cx + r * 0.5, cy - r * 0.35], fill=BG, width=3)
+
+
+def draw_exclaim_badge(d, cx, cy, r, color):
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=color)
+    d.line([cx, cy - r * 0.5, cx, cy + r * 0.1], fill=BG, width=3)
+    d.ellipse([cx - 2, cy + r * 0.35, cx + 2, cy + r * 0.45], fill=BG)
+
+
+def draw_x_badge(d, cx, cy, r, color):
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=color)
+    d.line([cx - r * 0.4, cy - r * 0.4, cx + r * 0.4, cy + r * 0.4], fill=BG, width=3)
+    d.line([cx - r * 0.4, cy + r * 0.4, cx + r * 0.4, cy - r * 0.4], fill=BG, width=3)

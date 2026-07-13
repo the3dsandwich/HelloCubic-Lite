@@ -43,3 +43,30 @@ def test_load_font_is_cached_across_calls():
     f1 = theme.load_font(bold=True, size=24)
     f2 = theme.load_font(bold=True, size=24)
     assert f1 is f2
+
+
+def test_draw_check_badge_fills_with_status_color():
+    img, d = _blank()
+    icons.draw_check_badge(d, 60, 60, 15, theme.GOOD)
+    # (50, 60) is inside the badge circle (radius 15) but clear of the
+    # checkmark glyph's two line segments -- verified by hand against the
+    # glyph's actual coordinates (see icons.py Step 3) so this samples the
+    # solid fill, not a glyph stroke.
+    assert img.getpixel((50, 60)) == theme.GOOD
+
+
+def test_draw_exclaim_badge_fills_with_status_color():
+    img, d = _blank()
+    icons.draw_exclaim_badge(d, 60, 60, 15, theme.WARM)
+    # The exclamation mark's vertical stroke sits exactly at x=cx, so
+    # (60, 60) itself would be BG, not the fill color -- sample 10px to
+    # the side instead, still well inside the radius-15 circle.
+    assert img.getpixel((50, 60)) == theme.WARM
+
+
+def test_draw_x_badge_fills_with_status_color():
+    img, d = _blank()
+    icons.draw_x_badge(d, 60, 60, 15, theme.WARN)
+    # The X's two diagonals cross exactly at the center, so (60, 60) would
+    # be BG -- sample off-center, clear of both diagonal lines.
+    assert img.getpixel((50, 60)) == theme.WARN
