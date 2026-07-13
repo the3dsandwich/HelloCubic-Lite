@@ -81,7 +81,8 @@ All requests are HTTP/1.1 on port 80. No authentication.
 | `brt=0–255` | Set brightness |
 | `theme=0–7` | Set auto-start app: 0=Weather, 1=Clock, 2=Picture, 3=GAME2048, 4=Stocks, 5=Bitcoin, 6=Ideas, 7=Monitor |
 | `page=1` or `page=-1` | Navigate right/left between apps |
-| `enter=-1` | Enter/exit current app |
+| `enter=-1` | Enter current app **or**, if already inside an app (e.g. Picture mode), hot-reload it in place with no visible transition — confirmed via live A/B/C device testing. See "Picture-mode refresh & playlist quirks" below. |
+| `enter=1` | Exit current app to the app-selection screen — confirmed to cause a visible flash through the selection screen; avoid using this for routine refreshes. |
 | `reboot=1` | Reboot device |
 | `reset=1` | Factory reset (keeps uploaded files) |
 | `t1=H&t2=H&b2=N&en=0\|1` | Night mode: start hour, end hour, night brightness, enabled |
@@ -147,6 +148,39 @@ All requests are HTTP/1.1 on port 80. No authentication.
 - `hellocubic.py --brightness 200`
 - `hellocubic.py --theme clock`
 - `hellocubic.py --push image.jpg`
+
+## Picture-mode refresh & playlist quirks (confirmed via live device testing)
+
+- Sending `theme=2` then `enter=-1` after uploading new files silently refreshes
+  the currently-displayed Picture-mode image with zero visible flash — this is
+  the mechanism `dashboard/renderer/push.py`'s `push_panels()` uses every
+  cycle, and it reliably picks up **content changes to an existing filename**
+  (i.e. overwriting `dp_<panel>.jpg` with new bytes).
+- It does **not** reliably pick up a **change in the number of files** in
+  `/image` while the device has been continuously sitting in an active
+  Picture-mode session. Confirmed 2026-07-13: adding a 4th panel file
+  (`dp_indoor_climate.jpg`) to a device that had been rotating 3 panels
+  non-stop for 30+ hours did not add it to the on-device autoplay rotation,
+  even after `clear=image` + re-upload of all 4 files + the normal
+  `theme=2`/`enter=-1` refresh. The device appears to cache its autoplay
+  playlist in memory from whenever Picture mode was originally entered,
+  independent of what's currently on flash.
+- Tested and did **not** fix it: toggling `theme=0` (Weather) then back to
+  `theme=2` via the API.
+- Confirmed fix: manually exiting the Photos app and re-entering it via the
+  device's own physical/on-device navigation. **Not yet tested**: whether the
+  API equivalent (`hellocubic nav exit` i.e. `enter=1`, then `hellocubic nav
+  enter` i.e. `enter=-1`) achieves the same rescan — `enter=1` is known to
+  cause a visible flash (see API table above), so this isn't a good candidate
+  for routine automated recovery even if it does work.
+- Practical implication: this only matters when the *number* of panels
+  changes on an already-long-running device (e.g. deploying a new panel to
+  the live rotation) — a one-time transitional event, not steady-state
+  operation. Steady-state data refreshes (same panel count, new pixel
+  content) are unaffected and keep working via the existing `push_panels()`
+  mechanism. If this happens again, a full `reboot=1` was the next
+  untested-but-likely candidate before manual intervention was tried and
+  worked first.
 
 ## Notes
 - `/.sys/config.json` leaks the WiFi password in plaintext — don't expose this device on untrusted networks
