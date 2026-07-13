@@ -63,7 +63,7 @@ def render(data: IndoorClimate) -> Image.Image:
     f_aqi = theme.load_font(bold=True, size=48)
     f_status = theme.load_font(bold=True, size=15)
     f_stat_label = theme.load_font(bold=False, size=11)
-    f_stat_val = theme.load_font(bold=True, size=20)
+    f_stat_val = theme.load_font(bold=True, size=26)
     f_foot = theme.load_font(bold=False, size=12)
 
     aqi_score, tier = pm25_to_aqi(data.pm25)
