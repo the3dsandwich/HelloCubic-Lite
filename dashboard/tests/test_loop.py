@@ -245,3 +245,47 @@ def test_render_panel_weather_forecast_synthesizes_now_from_current(mock_render)
     assert passed_forecast.hours[0].temp_c == current.temp_c
     assert passed_forecast.hours[0].condition == current.condition
     assert [h.label for h in passed_forecast.hours[1:]] == ["3PM", "6PM", "9PM"]
+
+
+@patch("dashboard.renderer.loop.fetch_sensor")
+def test_fetch_shared_data_fetches_aqi_sources_only_for_indoor_climate(mock_sensor):
+    from dashboard.renderer.config import Config
+    from dashboard.renderer.loop import _fetch_shared_data
+
+    only_indoor_climate = Config(**{**CONFIG.__dict__, "panels": ["indoor_climate"]})
+    # Order matches _fetch_shared_data's actual call sequence: the
+    # `_NEEDS_SENSORS` block (temp, humidity) runs before the `_NEEDS_AQI`
+    # block (pm25, voc, no2) -- verified by tracing the real implementation,
+    # not assumed, since getting this backwards silently assigns each
+    # mocked value to the wrong dict key without raising any error.
+    mock_sensor.side_effect = [24.0, 58.0, 8.0, 0.8, 0.4]  # temp, humidity, pm25, voc, no2
+
+    data = _fetch_shared_data(only_indoor_climate)
+
+    assert data["pm25"] == 8.0
+    assert data["voc_index"] == 0.8
+    assert data["no2_index"] == 0.4
+    assert data["inside_temp"] == 24.0
+    assert data["inside_humidity"] == 58.0
+    assert mock_sensor.call_count == 5
+
+
+@patch("dashboard.renderer.loop.fetch_sensor")
+def test_fetch_shared_data_skips_aqi_sources_when_indoor_climate_not_configured(mock_sensor):
+    from dashboard.renderer.config import Config
+    from dashboard.renderer.loop import _fetch_shared_data
+
+    only_weather_now = Config(**{**CONFIG.__dict__, "panels": ["weather_now"]})
+    with patch("dashboard.renderer.loop.fetch_current", return_value=_current_weather()):
+        _fetch_shared_data(only_weather_now)
+
+    mock_sensor.assert_not_called()
+
+
+def test_render_panel_indoor_climate_builds_dataclass_from_fetched_data():
+    from dashboard.renderer.loop import _render_panel
+
+    data = {"pm25": 8.0, "voc_index": 0.8, "no2_index": 0.4, "inside_temp": 24.0, "inside_humidity": 58.0}
+    img = _render_panel("indoor_climate", data)
+
+    assert img.size == (240, 240)

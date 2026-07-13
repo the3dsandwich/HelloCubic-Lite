@@ -10,18 +10,24 @@ from .data.homeassistant import fetch_sensor
 from .data.openweather import Forecast, HourEntry, fetch_current, fetch_forecast
 from .panels.forecast_vs_actual import Comparison
 from .panels.forecast_vs_actual import render as render_forecast_vs_actual
+from .panels.indoor_climate import IndoorClimate
+from .panels.indoor_climate import render as render_indoor_climate
 from .panels.weather_forecast import render as render_weather_forecast
 from .panels.weather_now import render as render_weather_now
 from .push import device_filename, push_panels
 
 INSIDE_TEMP_ENTITY = "sensor.switchbot_hub_2_temperature"
 INSIDE_HUMIDITY_ENTITY = "sensor.switchbot_hub_2_humidity"
+AQI_PM25_ENTITY = "sensor.living_room_pm_2_5"
+AQI_VOC_ENTITY = "sensor.living_room_volatile_organic_compounds_index"
+AQI_NO2_ENTITY = "sensor.living_room_nitrogen_dioxide_index"
 
 # Panels that need each underlying data source — drives _fetch_shared_data's
 # "only fetch what's actually configured" logic.
 _NEEDS_CURRENT = {"weather_now", "weather_forecast", "forecast_vs_actual"}
 _NEEDS_FORECAST = {"weather_forecast"}
-_NEEDS_SENSORS = {"forecast_vs_actual"}
+_NEEDS_SENSORS = {"forecast_vs_actual", "indoor_climate"}
+_NEEDS_AQI = {"indoor_climate"}
 
 
 def _fetch_shared_data(config: Config) -> dict:
@@ -39,6 +45,10 @@ def _fetch_shared_data(config: Config) -> dict:
     if panels & _NEEDS_SENSORS:
         data["inside_temp"] = fetch_sensor(config.ha_base_url, config.ha_token, INSIDE_TEMP_ENTITY)
         data["inside_humidity"] = fetch_sensor(config.ha_base_url, config.ha_token, INSIDE_HUMIDITY_ENTITY)
+    if panels & _NEEDS_AQI:
+        data["pm25"] = fetch_sensor(config.ha_base_url, config.ha_token, AQI_PM25_ENTITY)
+        data["voc_index"] = fetch_sensor(config.ha_base_url, config.ha_token, AQI_VOC_ENTITY)
+        data["no2_index"] = fetch_sensor(config.ha_base_url, config.ha_token, AQI_NO2_ENTITY)
     return data
 
 
@@ -63,6 +73,14 @@ def _render_panel(name: str, data: dict):
             outside_humidity_pct=current.humidity_pct,
             inside_temp_c=data["inside_temp"],
             inside_humidity_pct=int(data["inside_humidity"]),
+        ))
+    if name == "indoor_climate":
+        return render_indoor_climate(IndoorClimate(
+            pm25=data["pm25"],
+            voc_index=data["voc_index"],
+            no2_index=data["no2_index"],
+            temp_c=data["inside_temp"],
+            humidity_pct=int(data["inside_humidity"]),
         ))
     raise ValueError(f"Unknown panel: {name!r}")
 
