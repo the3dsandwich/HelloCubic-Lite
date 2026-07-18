@@ -68,6 +68,16 @@ def push_panels(host: str, panel_images: dict[str, str]) -> None:
     refreshes -- confirmed not to reintroduce any flash on its own) then
     `enter=-1` (confirmed to silently reload in place) -- and deliberately
     never calls `enter=1`.
+
+    Caveat (confirmed 2026-07-13): this reload picks up content changes to
+    an already-known filename, but does NOT reliably rescan /image for a
+    changed file count if the device has been continuously sitting in an
+    active Picture-mode session -- adding a new panel to config.panels on an
+    already-running device may require a one-time manual exit/re-enter of
+    the Photos app on the device itself (see CLAUDE.md's "Picture-mode
+    refresh & playlist quirks" section). This is a one-time transitional
+    event when the panel count changes, not a steady-state concern -- normal
+    per-cycle refreshes with a stable panel count are unaffected.
     """
     for panel_name, image_path in panel_images.items():
         filename = device_filename(panel_name)
