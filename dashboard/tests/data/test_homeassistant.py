@@ -4,7 +4,7 @@ from unittest.mock import patch, MagicMock
 
 import pytest
 
-from dashboard.renderer.data.homeassistant import fetch_sensor, HomeAssistantError
+from dashboard.renderer.data.homeassistant import fetch_sensor, fetch_state, HomeAssistantError
 
 
 def _mock_response(payload, status=200):
@@ -63,3 +63,30 @@ def test_fetch_sensor_wraps_timeout_in_homeassistanterror(mock_urlopen):
 
     with pytest.raises(HomeAssistantError, match="timed out"):
         fetch_sensor(base_url="http://host.docker.internal:8123", token="tok", entity_id="sensor.x")
+
+
+@patch("dashboard.renderer.data.homeassistant.urllib.request.urlopen")
+def test_fetch_state_returns_state_string_unconverted(mock_urlopen):
+    mock_urlopen.return_value = _mock_response({"state": "on"})
+
+    result = fetch_state(base_url="http://host.docker.internal:8123", token="tok", entity_id="light.x")
+
+    assert result == "on"
+
+
+@patch("dashboard.renderer.data.homeassistant.urllib.request.urlopen")
+def test_fetch_state_sends_bearer_auth_header(mock_urlopen):
+    mock_urlopen.return_value = _mock_response({"state": "docked"})
+
+    fetch_state(base_url="http://host.docker.internal:8123", token="secret-tok", entity_id="vacuum.roomba")
+
+    request_obj = mock_urlopen.call_args[0][0]
+    assert request_obj.get_header("Authorization") == "Bearer secret-tok"
+
+
+@patch("dashboard.renderer.data.homeassistant.urllib.request.urlopen")
+def test_fetch_state_raises_on_unavailable_state(mock_urlopen):
+    mock_urlopen.return_value = _mock_response({"state": "unavailable"})
+
+    with pytest.raises(HomeAssistantError, match="unavailable"):
+        fetch_state(base_url="http://host.docker.internal:8123", token="tok", entity_id="light.x")

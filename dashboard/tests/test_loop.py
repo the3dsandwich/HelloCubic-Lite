@@ -289,3 +289,56 @@ def test_render_panel_indoor_climate_builds_dataclass_from_fetched_data():
     img = _render_panel("indoor_climate", data)
 
     assert img.size == (240, 240)
+
+
+@patch("dashboard.renderer.loop.fetch_sensor")
+@patch("dashboard.renderer.loop.fetch_state")
+def test_fetch_shared_data_fetches_home_state_sources_only_for_home_state(mock_state, mock_sensor):
+    from dashboard.renderer.config import Config
+    from dashboard.renderer.loop import _fetch_shared_data
+
+    only_home_state = Config(**{**CONFIG.__dict__, "panels": ["home_state"]})
+    # Order matches _fetch_shared_data's actual call sequence: light_weiwei,
+    # light_hailey, light_bedroom, ac_on, purifier_on, roomba_status (all via
+    # fetch_state) -- verified by tracing the real implementation, not
+    # assumed, since getting this backwards silently assigns each mocked
+    # value to the wrong dict key without raising any error.
+    mock_state.side_effect = ["on", "off", "on", "on", "off", "docked"]
+    mock_sensor.return_value = 70.0
+
+    data = _fetch_shared_data(only_home_state)
+
+    assert data["light_weiwei"] is True
+    assert data["light_hailey"] is False
+    assert data["light_bedroom"] is True
+    assert data["ac_on"] is True
+    assert data["purifier_on"] is False
+    assert data["roomba_status"] == "docked"
+    assert data["roomba_battery"] == 70.0
+    assert mock_state.call_count == 6
+    mock_sensor.assert_called_once()
+
+
+@patch("dashboard.renderer.loop.fetch_state")
+def test_fetch_shared_data_skips_home_state_sources_when_home_state_not_configured(mock_state):
+    from dashboard.renderer.config import Config
+    from dashboard.renderer.loop import _fetch_shared_data
+
+    only_weather_now = Config(**{**CONFIG.__dict__, "panels": ["weather_now"]})
+    with patch("dashboard.renderer.loop.fetch_current", return_value=_current_weather()):
+        _fetch_shared_data(only_weather_now)
+
+    mock_state.assert_not_called()
+
+
+def test_render_panel_home_state_builds_dataclass_from_fetched_data():
+    from dashboard.renderer.loop import _render_panel
+
+    data = {
+        "light_weiwei": True, "light_hailey": False, "light_bedroom": True,
+        "ac_on": True, "purifier_on": False,
+        "roomba_status": "docked", "roomba_battery": 70.0,
+    }
+    img = _render_panel("home_state", data)
+
+    assert img.size == (240, 240)

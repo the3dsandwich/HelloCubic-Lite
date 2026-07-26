@@ -9,7 +9,7 @@ class HomeAssistantError(Exception):
     pass
 
 
-def fetch_sensor(base_url: str, token: str, entity_id: str) -> float:
+def _fetch_state_str(base_url: str, token: str, entity_id: str) -> str:
     url = f"{base_url.rstrip('/')}/api/states/{entity_id}"
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
     try:
@@ -22,4 +22,12 @@ def fetch_sensor(base_url: str, token: str, entity_id: str) -> float:
     state = data["state"]
     if state in ("unavailable", "unknown"):
         raise HomeAssistantError(f"{entity_id} is {state}")
-    return float(state)
+    return state
+
+
+def fetch_sensor(base_url: str, token: str, entity_id: str) -> float:
+    return float(_fetch_state_str(base_url, token, entity_id))
+
+
+def fetch_state(base_url: str, token: str, entity_id: str) -> str:
+    return _fetch_state_str(base_url, token, entity_id)
