@@ -59,7 +59,7 @@ def test_render_roomba_error_status_colors_warn():
     img = render(_sample(roomba_status="error"))
     # bbox-scanned coordinate landing on the "Error" glyph's ink, the word
     # is right-aligned to x=224 -- verified by direct pixel scan.
-    assert img.getpixel((198, 209)) == theme.WARN
+    assert img.getpixel((193, 208)) == theme.WARN
 
 
 def test_render_roomba_normal_status_does_not_color_warn():
