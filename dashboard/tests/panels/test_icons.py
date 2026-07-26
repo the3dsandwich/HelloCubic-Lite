@@ -70,3 +70,33 @@ def test_draw_x_badge_fills_with_status_color():
     # The X's two diagonals cross exactly at the center, so (60, 60) would
     # be BG -- sample off-center, clear of both diagonal lines.
     assert img.getpixel((50, 60)) == theme.WARN
+
+
+def test_draw_bulb_on_fills_with_warm_color():
+    img, d = _blank()
+    icons.draw_bulb(d, 60, 60, 13, True, "W")
+    # (52, 52) is inside the circle (r=13) but away from the centered
+    # letter glyph -- verified by direct pixel inspection.
+    assert img.getpixel((52, 52)) == theme.WARM
+
+
+def test_draw_bulb_off_outlines_with_dim_color():
+    img, d = _blank()
+    icons.draw_bulb(d, 60, 60, 13, False, "H")
+    # top of the circle (cy - r) sits on the outline stroke.
+    assert img.getpixel((60, 47)) == theme.DIM
+
+
+def test_draw_ac_icon_outlines_with_given_color():
+    img, d = _blank()
+    icons.draw_ac_icon(d, 140, 60, 15, theme.WARM)
+    # left edge of the icon's outer rounded rectangle -- verified by
+    # direct pixel scan, not computed by hand (rounded-rectangle corners
+    # mean the geometric left edge isn't always where you'd expect).
+    assert img.getpixel((128, 52)) == theme.WARM
+
+
+def test_draw_fan_icon_center_dot_fills_with_given_color():
+    img, d = _blank()
+    icons.draw_fan_icon(d, 180, 60, 15, theme.WARM)
+    assert img.getpixel((180, 60)) == theme.WARM
