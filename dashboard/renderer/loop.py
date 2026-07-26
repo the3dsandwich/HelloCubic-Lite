@@ -6,10 +6,12 @@ import time
 import hellocubic
 
 from .config import Config
-from .data.homeassistant import fetch_sensor
+from .data.homeassistant import fetch_sensor, fetch_state
 from .data.openweather import Forecast, HourEntry, fetch_current, fetch_forecast
 from .panels.forecast_vs_actual import Comparison
 from .panels.forecast_vs_actual import render as render_forecast_vs_actual
+from .panels.home_state import HomeState
+from .panels.home_state import render as render_home_state
 from .panels.indoor_climate import IndoorClimate
 from .panels.indoor_climate import render as render_indoor_climate
 from .panels.weather_forecast import render as render_weather_forecast
@@ -21,6 +23,13 @@ INSIDE_HUMIDITY_ENTITY = "sensor.switchbot_hub_2_humidity"
 AQI_PM25_ENTITY = "sensor.living_room_pm_2_5"
 AQI_VOC_ENTITY = "sensor.living_room_volatile_organic_compounds_index"
 AQI_NO2_ENTITY = "sensor.living_room_nitrogen_dioxide_index"
+LIGHT_WEIWEI_ENTITY = "light.weiwei_bedside_light"
+LIGHT_HAILEY_ENTITY = "light.hailey_bedside_light"
+LIGHT_BEDROOM_ENTITY = "light.bedroom_light"
+AC_POWER_ENTITY = "switch.air_conditioner_power"
+PURIFIER_POWER_ENTITY = "switch.dyson_hp07_power"
+ROOMBA_ENTITY = "vacuum.roomba"
+ROOMBA_BATTERY_ENTITY = "sensor.roomba_battery"
 
 # Panels that need each underlying data source — drives _fetch_shared_data's
 # "only fetch what's actually configured" logic.
@@ -28,6 +37,7 @@ _NEEDS_CURRENT = {"weather_now", "weather_forecast", "forecast_vs_actual"}
 _NEEDS_FORECAST = {"weather_forecast"}
 _NEEDS_SENSORS = {"forecast_vs_actual", "indoor_climate"}
 _NEEDS_AQI = {"indoor_climate"}
+_NEEDS_HOME_STATE = {"home_state"}
 
 
 def _fetch_shared_data(config: Config) -> dict:
@@ -49,6 +59,14 @@ def _fetch_shared_data(config: Config) -> dict:
         data["pm25"] = fetch_sensor(config.ha_base_url, config.ha_token, AQI_PM25_ENTITY)
         data["voc_index"] = fetch_sensor(config.ha_base_url, config.ha_token, AQI_VOC_ENTITY)
         data["no2_index"] = fetch_sensor(config.ha_base_url, config.ha_token, AQI_NO2_ENTITY)
+    if panels & _NEEDS_HOME_STATE:
+        data["light_weiwei"] = fetch_state(config.ha_base_url, config.ha_token, LIGHT_WEIWEI_ENTITY) == "on"
+        data["light_hailey"] = fetch_state(config.ha_base_url, config.ha_token, LIGHT_HAILEY_ENTITY) == "on"
+        data["light_bedroom"] = fetch_state(config.ha_base_url, config.ha_token, LIGHT_BEDROOM_ENTITY) == "on"
+        data["ac_on"] = fetch_state(config.ha_base_url, config.ha_token, AC_POWER_ENTITY) == "on"
+        data["purifier_on"] = fetch_state(config.ha_base_url, config.ha_token, PURIFIER_POWER_ENTITY) == "on"
+        data["roomba_status"] = fetch_state(config.ha_base_url, config.ha_token, ROOMBA_ENTITY)
+        data["roomba_battery"] = fetch_sensor(config.ha_base_url, config.ha_token, ROOMBA_BATTERY_ENTITY)
     return data
 
 
@@ -81,6 +99,16 @@ def _render_panel(name: str, data: dict):
             no2_index=data["no2_index"],
             temp_c=data["inside_temp"],
             humidity_pct=int(data["inside_humidity"]),
+        ))
+    if name == "home_state":
+        return render_home_state(HomeState(
+            light_weiwei=data["light_weiwei"],
+            light_hailey=data["light_hailey"],
+            light_bedroom=data["light_bedroom"],
+            ac_on=data["ac_on"],
+            purifier_on=data["purifier_on"],
+            roomba_battery_pct=data["roomba_battery"],
+            roomba_status=data["roomba_status"],
         ))
     raise ValueError(f"Unknown panel: {name!r}")
 
